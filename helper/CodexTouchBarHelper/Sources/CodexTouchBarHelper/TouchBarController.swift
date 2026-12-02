@@ -7,7 +7,7 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
     private let trayIdentifier = "codex.touchbar.usage.tray" as NSString
     private let fadeInDuration: TimeInterval = 0.28
     private let fadeOutDuration: TimeInterval = 0.22
-    private let usageView = UsageTouchBarView(frame: NSRect(x: 0, y: 0, width: 720, height: 30))
+    private let usageView = UsageTouchBarView(frame: NSRect(x: 0, y: 0, width: 636, height: 30))
     private lazy var touchBar: NSTouchBar = {
         let touchBar = NSTouchBar()
         touchBar.delegate = self
@@ -19,10 +19,20 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
     private var showWorkItem: DispatchWorkItem?
     private var hideWorkItem: DispatchWorkItem?
 
+    var onSwitchProvider: (() -> Void)? {
+        get { usageView.onSwitchProvider }
+        set { usageView.onSwitchProvider = newValue }
+    }
+
+    func restore() {
+        hideImmediately()
+        show()
+    }
+
     func show() {
+        usageView.setPanelVisible(true)
         showWorkItem?.cancel()
         hideWorkItem?.cancel()
-        usageView.snapshot = usageView.snapshot ?? .placeholder
 
         if !isPresented {
             usageView.alphaValue = 0
@@ -38,6 +48,7 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
     }
 
     func hideAnimated() {
+        usageView.setPanelVisible(false)
         showWorkItem?.cancel()
         hideWorkItem?.cancel()
         let work = DispatchWorkItem { [weak self] in
@@ -51,6 +62,7 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
     }
 
     func hideImmediately() {
+        usageView.setPanelVisible(false)
         showWorkItem?.cancel()
         hideWorkItem?.cancel()
         usageView.alphaValue = 0
@@ -81,20 +93,11 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         }
     }
 
-    func update(_ snapshot: UsageSnapshot) {
-        usageView.snapshot = snapshot
-        if isPresented {
-            usageView.alphaValue = 1
-            usageView.needsDisplay = true
-        }
-    }
-
-    func updateError(_ message: String) {
-        usageView.errorMessage = message
+    func display(provider: UsageProvider, snapshot: UsageSnapshot, status: AgentStatus) {
+        usageView.display(provider: provider, snapshot: snapshot, status: status)
         if isPresented {
             usageView.alphaValue = 1
         }
-        NSLog("CodexTouchBarHelper: update error %@", message)
     }
 
     func touchBar(_ touchBar: NSTouchBar, makeItemForIdentifier identifier: NSTouchBarItem.Identifier) -> NSTouchBarItem? {

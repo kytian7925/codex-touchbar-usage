@@ -32,8 +32,9 @@ final class FrontmostAppMonitor {
             application?.executableURL?.deletingPathExtension().lastPathComponent,
             application?.bundleURL?.deletingPathExtension().lastPathComponent
         ].compactMap { $0 }
-        let visible = candidates.contains { targetTokens.contains($0) }
-        guard visible != lastValue else { return }
+        let alwaysVisible = targetTokens.contains("*")
+        let visible = alwaysVisible || candidates.contains { targetTokens.contains($0) }
+        guard visible != lastValue || alwaysVisible else { return }
         lastValue = visible
         if ProcessInfo.processInfo.environment["CODEX_TOUCHBAR_DEBUG"] == "1" {
             NSLog(

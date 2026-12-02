@@ -53,8 +53,8 @@ final class UsageParsingTests: XCTestCase {
         XCTAssertEqual(snapshot.secondary?.windowMinutes, 10_080)
         XCTAssertEqual(UsageFormatting.balanceLabel(usedPercent: snapshot.primary?.usedPercent), "93%")
         XCTAssertEqual(UsageFormatting.balanceLabel(usedPercent: snapshot.secondary?.usedPercent), "37%")
-        XCTAssertEqual(UsageFormatting.tokenRows(snapshot).0, "昨日 8121万")
-        XCTAssertEqual(UsageFormatting.tokenRows(snapshot).1, "累计 64亿")
+        XCTAssertEqual(UsageFormatting.tokenRows(snapshot).0, "Yesterday 81.2M")
+        XCTAssertEqual(UsageFormatting.tokenRows(snapshot).1, "Total 6.4B")
     }
 
     func testTokenRowsFallBackToLocalTokenStatsWhenProfileUsageIsMissing() {
@@ -78,8 +78,8 @@ final class UsageParsingTests: XCTestCase {
 
         let snapshot = store.normalizeUsage(raw, source: "test")
 
-        XCTAssertEqual(UsageFormatting.tokenRows(snapshot).0, "昨日 8121万")
-        XCTAssertEqual(UsageFormatting.tokenRows(snapshot).1, "累计 64亿")
+        XCTAssertEqual(UsageFormatting.tokenRows(snapshot).0, "Yesterday 81.2M")
+        XCTAssertEqual(UsageFormatting.tokenRows(snapshot).1, "Total 6.4B")
     }
 
     func testSessionUsageShapeStillWorks() {
@@ -274,7 +274,7 @@ final class UsageParsingTests: XCTestCase {
         XCTAssertEqual(snapshot.secondary?.name, "GPT-5.3-Codex-Spark")
         XCTAssertEqual(snapshot.secondary?.windowMinutes, 10_080)
         XCTAssertEqual(snapshot.secondary?.usedPercent, 0)
-        XCTAssertEqual(UsageFormatting.windowLabel(snapshot.primary), "1周")
+        XCTAssertEqual(UsageFormatting.windowLabel(snapshot.primary), "Weekly")
         XCTAssertEqual(UsageFormatting.windowLabel(snapshot.secondary), "Spark")
     }
 
@@ -304,7 +304,7 @@ final class UsageParsingTests: XCTestCase {
 
         XCTAssertEqual(snapshot.resetCreditsAvailable, 4)
         XCTAssertEqual(snapshot.resetCreditsExpiresAt, 1_800_010_000)
-        XCTAssertEqual(UsageFormatting.resetCreditCountLabel(snapshot.resetCreditsAvailable), "4张")
+        XCTAssertEqual(UsageFormatting.resetCreditCountLabel(snapshot.resetCreditsAvailable), "4")
     }
 
     func testHTTPUsageMapsAdditionalRateLimitIntoSecondRow() {
@@ -339,7 +339,7 @@ final class UsageParsingTests: XCTestCase {
         XCTAssertEqual(snapshot.primary?.windowMinutes, 10_080)
         XCTAssertEqual(snapshot.secondary?.name, "GPT-5.3-Codex-Spark")
         XCTAssertEqual(snapshot.secondary?.windowMinutes, 10_080)
-        XCTAssertEqual(UsageFormatting.windowLabel(snapshot.primary), "1周")
+        XCTAssertEqual(UsageFormatting.windowLabel(snapshot.primary), "Weekly")
         XCTAssertEqual(UsageFormatting.windowLabel(snapshot.secondary), "Spark")
     }
 

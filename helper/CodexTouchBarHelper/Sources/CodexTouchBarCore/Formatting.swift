@@ -33,8 +33,8 @@ public enum UsageFormatting {
     }
 
     public static func resetCreditCountLabel(_ availableCount: Int?) -> String {
-        guard let availableCount else { return "--张" }
-        return "\(max(0, availableCount))张"
+        guard let availableCount else { return "--" }
+        return String(max(0, availableCount))
     }
 
     public static func windowLabel(_ window: LimitWindow?) -> String {
@@ -44,25 +44,18 @@ public enum UsageFormatting {
             return "Spark"
         }
         guard let minutes = window.windowMinutes, minutes > 0 else { return "--" }
-        if minutes == 10_080 { return "1周" }
-        if minutes % 1_440 == 0 { return "\(minutes / 1_440)天" }
-        if minutes % 60 == 0 { return "\(minutes / 60)小时" }
-        return "\(minutes)分"
+        if minutes == 10_080 { return "Weekly" }
+        if minutes % 1_440 == 0 { return "\(minutes / 1_440)-day" }
+        if minutes % 60 == 0 { return "\(minutes / 60)-hour" }
+        return "\(minutes) min"
     }
 
     public static func tokenCount(_ value: Int?) -> String {
         guard let value else { return "--" }
-        if value >= 100_000_000 {
-            let amount = Double(value) / 100_000_000
-            return amount < 10 ? String(format: "%.1f亿", amount) : String(format: "%.0f亿", amount)
-        }
-        if value >= 10_000 {
-            let amount = Double(value) / 10_000
-            return amount < 100 ? String(format: "%.1f万", amount) : String(format: "%.0f万", amount)
-        }
-        if value >= 1_000 {
-            let amount = Double(value) / 1_000
-            return String(format: "%.1fK", amount)
+        for (factor, suffix) in [(1_000_000_000, "B"), (1_000_000, "M"), (1_000, "K")] where value >= factor {
+            let compact = Double(value) / Double(factor)
+            let number = compact >= 100 ? String(format: "%.0f", compact) : String(format: "%.1f", compact)
+            return (number.hasSuffix(".0") ? String(number.dropLast(2)) : number) + suffix
         }
         return "\(value)"
     }
@@ -73,8 +66,8 @@ public enum UsageFormatting {
 
     public static func tokenRows(_ snapshot: UsageSnapshot) -> (String, String) {
         return (
-            "昨日 \(tokenCount(snapshot.yesterdayTokens))",
-            "累计 \(tokenCount(cumulativeTokenCount(snapshot)))"
+            "Yesterday \(tokenCount(snapshot.yesterdayTokens))",
+            "Total \(tokenCount(cumulativeTokenCount(snapshot)))"
         )
     }
 }

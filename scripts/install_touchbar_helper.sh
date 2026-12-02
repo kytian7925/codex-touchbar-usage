@@ -56,7 +56,7 @@ cat > "${LAUNCH_AGENT}" <<PLIST
   <key>EnvironmentVariables</key>
   <dict>
     <key>CODEX_TOUCHBAR_TARGET_APPS</key>
-    <string>Codex,ChatGPT,com.openai.codex</string>
+    <string>*</string>
   </dict>
 </dict>
 </plist>
@@ -81,8 +81,7 @@ fi
 cat <<MSG
 Installed CodexTouchBarHelper.
 
-Open Codex and make it frontmost. The native helper only refreshes usage while
-Codex is focused, and hides the Touch Bar view when you switch away.
+Tap the pet in the Touch Bar to switch between Codex and Gemini Antigravity.
 
 Logs:
   ${CACHE_DIR}/helper.out.log

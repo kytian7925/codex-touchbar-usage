@@ -2,36 +2,34 @@ import AppKit
 import CodexTouchBarCore
 
 final class UsageTouchBarView: NSView {
-    var snapshot: UsageSnapshot? = .placeholder {
-        didSet {
-            errorMessage = nil
-            needsDisplay = true
-        }
-    }
+    private(set) var provider: UsageProvider = .codex
+    private(set) var status = AgentStatus(.loading)
+    private var animationTimer: Timer?
+    private var animationFrame = 0
+    private var panelVisible = false
+    private let panelSelector = NSSegmentedControl(labels: ["Usage", "Activity"], trackingMode: .selectOne, target: nil, action: nil)
+    var onSwitchProvider: (() -> Void)?
+    private let petButton = NSButton(frame: NSRect(x: 2, y: 0, width: 48, height: 30))
 
-    var errorMessage: String? {
-        didSet {
-            needsDisplay = true
-        }
+    private(set) var snapshot: UsageSnapshot = .placeholder {
+        didSet { needsDisplay = true }
     }
 
     override var isFlipped: Bool { true }
-    override var intrinsicContentSize: NSSize { NSSize(width: 720, height: 30) }
+    override var intrinsicContentSize: NSSize { NSSize(width: 636, height: 30) }
 
-    private let codexFont = NSFontManager.shared.convert(
-        NSFont.systemFont(ofSize: 14.5, weight: .semibold),
-        toHaveTrait: .italicFontMask
-    )
-    private let labelFont = NSFont.systemFont(ofSize: 12.7, weight: .semibold)
+    private let activityFont = NSFont.systemFont(ofSize: 11, weight: .semibold)
+    private let labelFont = NSFont.systemFont(ofSize: 12, weight: .semibold)
     private let valueFont = NSFont.monospacedDigitSystemFont(ofSize: 12.7, weight: .semibold)
     private let smallMonoFont = NSFont.monospacedDigitSystemFont(ofSize: 11.2, weight: .medium)
-    private let tokenFont = NSFont.systemFont(ofSize: 11.4, weight: .semibold)
+    private let tokenFont = NSFont.systemFont(ofSize: 10.8, weight: .semibold)
 
     private let white = NSColor(calibratedWhite: 0.94, alpha: 1)
     private let muted = NSColor(calibratedWhite: 0.78, alpha: 0.96)
     private let emptyFill = NSColor(calibratedRed: 0.15, green: 0.18, blue: 0.15, alpha: 1)
     private let emptyStroke = NSColor(calibratedRed: 0.25, green: 0.30, blue: 0.23, alpha: 0.9)
     private let green = NSColor(calibratedRed: 0.72, green: 1.0, blue: 0.38, alpha: 1)
+    private let blue = NSColor(srgbRed: 0.45, green: 0.77, blue: 1, alpha: 1)
     private let greenTop = NSColor(calibratedRed: 0.91, green: 1.0, blue: 0.68, alpha: 0.92)
     private let warning = NSColor(calibratedRed: 1.0, green: 0.76, blue: 0.28, alpha: 1)
     private let danger = NSColor(calibratedRed: 1.0, green: 0.36, blue: 0.32, alpha: 1)
@@ -41,10 +39,91 @@ final class UsageTouchBarView: NSView {
         wantsLayer = true
         layer?.backgroundColor = NSColor.clear.cgColor
         alphaValue = 0
+
+        petButton.isBordered = false
+        petButton.imagePosition = .imageOnly
+        petButton.imageScaling = .scaleNone
+        petButton.target = self
+        petButton.action = #selector(switchProvider)
+        addSubview(petButton)
+
+        panelSelector.frame = NSRect(x: 55, y: 3, width: 115, height: 24)
+        panelSelector.segmentStyle = .rounded
+        panelSelector.appearance = NSAppearance(named: .darkAqua)
+        panelSelector.font = NSFont.systemFont(ofSize: 10.5, weight: .medium)
+        panelSelector.setWidth(44, forSegment: 0)
+        panelSelector.setWidth(65, forSegment: 1)
+        panelSelector.selectedSegment = 0
+        panelSelector.target = self
+        panelSelector.action = #selector(switchPanel)
+        panelSelector.setAccessibilityLabel("Select usage or activity")
+        panelSelector.setToolTip("Quota and tokens", forSegment: 0)
+        panelSelector.setToolTip("Current activity", forSegment: 1)
+        addSubview(panelSelector)
+        updatePetButton()
     }
 
     required init?(coder: NSCoder) {
-        super.init(coder: coder)
+        return nil
+    }
+
+    func display(provider: UsageProvider, snapshot: UsageSnapshot, status: AgentStatus) {
+        let changed = self.provider != provider || self.status != status
+        self.provider = provider
+        self.status = status
+        if self.snapshot != snapshot { self.snapshot = snapshot }
+        if changed {
+            updateAnimation()
+            updatePetButton()
+            updatePanelSelector()
+            needsDisplay = true
+        }
+    }
+
+    func setPanelVisible(_ visible: Bool) {
+        panelVisible = visible
+        updateAnimation()
+    }
+
+    private func updateAnimation() {
+        let animate = panelVisible && status.phase.isWorking && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        if animate, animationTimer == nil {
+            let timer = Timer(timeInterval: 0.14, repeats: true) { [weak self] timer in
+                guard let self else { timer.invalidate(); return }
+                self.animationFrame = (self.animationFrame + 1) % 48
+                self.updatePetButton()
+            }
+            animationTimer = timer
+            RunLoop.main.add(timer, forMode: .common)
+        } else if !animate, animationTimer != nil {
+            animationTimer?.invalidate()
+            animationTimer = nil
+            animationFrame = 0
+            updatePetButton()
+        }
+    }
+
+    @objc private func switchProvider() {
+        onSwitchProvider?()
+    }
+
+    @objc private func switchPanel() {
+        updatePanelSelector()
+        needsDisplay = true
+    }
+
+    private func updatePanelSelector() {
+        let activity = status.phase
+        let showsPhase = panelSelector.selectedSegment == 0 && (activity.isWorking || activity == .waiting)
+        panelSelector.setLabel(showsPhase ? activity.rawValue : "Activity", forSegment: 1)
+        panelSelector.setToolTip(showsPhase ? "Activity: \(activity.rawValue)" : "Current activity", forSegment: 1)
+    }
+
+    private func updatePetButton() {
+        let label = "\(provider.name) · Switch to \(provider.other.name)"
+        petButton.image = ProviderPet.image(for: provider, activity: status.phase, frame: animationFrame)
+        petButton.setAccessibilityLabel(label)
+        petButton.toolTip = label
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -52,76 +131,78 @@ final class UsageTouchBarView: NSView {
         NSColor.clear.setFill()
         dirtyRect.fill()
 
-        let snapshot = snapshot ?? .placeholder
-        let row1Y: CGFloat = 0.0
-        let row2Y: CGFloat = 15.0
-        let textHeight: CGFloat = 15.0
+        if panelSelector.selectedSegment == 1 {
+            drawActivityPage()
+            return
+        }
 
-        drawText("Codex", in: NSRect(x: 8, y: 7.0, width: 60, height: 17), font: codexFont, color: white, alignment: .left)
-
-        drawText(UsageFormatting.windowLabel(snapshot.primary), in: NSRect(x: 75, y: row1Y, width: 43, height: textHeight), font: labelFont, color: white, alignment: .left)
-        drawText("重置卡", in: NSRect(x: 75, y: row2Y, width: 43, height: textHeight), font: labelFont, color: white, alignment: .left)
-
-        let barX: CGFloat = 124
-        drawSegmentedBar(
-            x: barX,
-            y: row1Y + 4.5,
-            usedPercent: snapshot.primary?.usedPercent,
-            segments: 10,
-            segmentWidth: 21,
-            segmentHeight: 7.8,
-            gap: 5.2
-        )
-        drawResetCreditTickets(
-            x: barX,
-            y: row2Y + 4.5,
-            availableCount: snapshot.resetCreditsAvailable,
-            expiresAt: snapshot.resetCreditsExpiresAt
-        )
-
-        let percentX: CGFloat = 396
-        let dateX: CGFloat = 454
-        let tokenX: CGFloat = 552
-
-        drawText(
-            UsageFormatting.balanceLabel(usedPercent: snapshot.primary?.usedPercent),
-            in: NSRect(x: percentX, y: row1Y, width: 42, height: textHeight),
-            font: valueFont,
-            color: white,
-            alignment: .right
-        )
-        drawText(
-            UsageFormatting.resetCreditCountLabel(snapshot.resetCreditsAvailable),
-            in: NSRect(x: percentX, y: row2Y, width: 42, height: textHeight),
-            font: valueFont,
-            color: snapshot.resetCreditsAvailable == 0 ? muted : white,
-            alignment: .right
-        )
-
-        drawText(
-            UsageFormatting.resetLabel(snapshot.primary?.resetsAt),
-            in: NSRect(x: dateX, y: row1Y, width: 82, height: textHeight),
-            font: smallMonoFont,
-            color: muted,
-            alignment: .left
-        )
-        drawText(
-            UsageFormatting.resetLabel(snapshot.resetCreditsExpiresAt),
-            in: NSRect(x: dateX, y: row2Y, width: 82, height: textHeight),
-            font: smallMonoFont,
-            color: muted,
-            alignment: .left
-        )
+        if provider == .codex {
+            drawQuotaRow(UsageFormatting.windowLabel(snapshot.primary), window: snapshot.primary, y: 0)
+            drawResetCreditTickets(
+                x: 250, y: 19.5, availableCount: snapshot.resetCreditsAvailable,
+                expiresAt: snapshot.resetCreditsExpiresAt
+            )
+            drawValueRow(
+                "Reset cards", value: UsageFormatting.resetCreditCountLabel(snapshot.resetCreditsAvailable),
+                reset: snapshot.resetCreditsExpiresAt, y: 15
+            )
+        } else {
+            drawQuotaRow("5-hour", window: snapshot.primary, y: 0)
+            drawQuotaRow("Weekly", window: snapshot.secondary, y: 15)
+        }
 
         let rows = UsageFormatting.tokenRows(snapshot)
-        drawText(rows.0, in: NSRect(x: tokenX, y: row1Y, width: 150, height: textHeight), font: tokenFont, color: white, alignment: .left)
-        drawText(rows.1, in: NSRect(x: tokenX, y: row2Y, width: 150, height: textHeight), font: tokenFont, color: white, alignment: .left)
-
-        if snapshot.source == "placeholder" {
-            drawActivityDots()
-        } else if errorMessage != nil {
-            drawErrorDot()
+        let cumulative = provider == .antigravity
+            ? "Local total \(UsageFormatting.tokenCount(snapshot.cumulativeTokens))" : rows.1
+        for (index, text) in [rows.0, cumulative].enumerated() {
+            drawText(text, in: NSRect(x: 526, y: CGFloat(index) * 15, width: 106, height: 15),
+                     font: tokenFont, color: white, alignment: .left)
         }
+    }
+
+    private func drawActivityPage() {
+        let activity = status.phase
+        let accent = provider == .codex ? green : blue
+        let color = activity.isWorking ? accent : activity == .waiting ? warning : muted
+        color.setFill()
+        NSBezierPath(ovalIn: NSRect(x: 179, y: 12.5, width: 4.5, height: 4.5)).fill()
+
+        let heading = status.taskCount > 1 ? "\(activity.rawValue)  ·  \(status.taskCount) tasks" : activity.rawValue
+        let headingWidth = ceil((heading as NSString).size(withAttributes: [.font: activityFont]).width)
+        drawText(heading, in: NSRect(x: 189, y: 7, width: headingWidth + 2, height: 17),
+                 font: activityFont, color: color, alignment: .left)
+        let dividerX = 197 + headingWidth
+        muted.withAlphaComponent(0.35).setFill()
+        NSRect(x: dividerX, y: 8, width: 1, height: 14).fill()
+
+        let fallback: String
+        switch activity {
+        case .idle: fallback = "No active tasks"
+        case .offline: fallback = "Open Gemini to see live activity"
+        case .loading: fallback = "Checking activity"
+        case .waiting: fallback = "Waiting for input"
+        case .thinking: fallback = "Preparing next step"
+        default: fallback = "Task in progress"
+        }
+        let detailX = dividerX + 11
+        drawText(status.detail ?? fallback, in: NSRect(x: detailX, y: 7, width: 625 - detailX, height: 17),
+                 font: labelFont, color: white, alignment: .left, truncates: true)
+    }
+
+    private func drawQuotaRow(_ label: String, window: LimitWindow?, y: CGFloat) {
+        drawSegmentedBar(x: 250, y: y + 4.5, usedPercent: window?.usedPercent,
+                         segments: 8, segmentWidth: 12.5, segmentHeight: 7.8, gap: 3.25)
+        drawValueRow(label, value: UsageFormatting.balanceLabel(usedPercent: window?.usedPercent),
+                     reset: window?.resetsAt, y: y)
+    }
+
+    private func drawValueRow(_ label: String, value: String, reset: Int?, y: CGFloat) {
+        drawText(label, in: NSRect(x: 178, y: y, width: 68, height: 15),
+                 font: labelFont, color: white, alignment: .left)
+        drawText(value, in: NSRect(x: 371, y: y, width: 48, height: 15),
+                 font: valueFont, color: white, alignment: .right)
+        drawText(UsageFormatting.resetLabel(reset), in: NSRect(x: 430, y: y, width: 90, height: 15),
+                 font: smallMonoFont, color: muted, alignment: .left)
     }
 
     private func drawResetCreditTickets(
@@ -131,10 +212,10 @@ final class UsageTouchBarView: NSView {
         expiresAt: Int?
     ) {
         let count = max(0, availableCount ?? 0)
-        let visibleCount = min(count, 7)
-        let ticketWidth: CGFloat = 28
+        let visibleCount = min(count, 5)
+        let ticketWidth: CGFloat = 19
         let ticketHeight: CGFloat = 7.8
-        let gap: CGFloat = 5.5
+        let gap: CGFloat = 3
         let color = resetCreditColor(availableCount: availableCount, expiresAt: expiresAt)
 
         if availableCount == nil || count == 0 {
@@ -200,11 +281,12 @@ final class UsageTouchBarView: NSView {
         in rect: NSRect,
         font: NSFont,
         color: NSColor,
-        alignment: NSTextAlignment
+        alignment: NSTextAlignment,
+        truncates: Bool = false
     ) {
         let paragraph = NSMutableParagraphStyle()
         paragraph.alignment = alignment
-        paragraph.lineBreakMode = .byClipping
+        paragraph.lineBreakMode = truncates ? .byTruncatingTail : .byClipping
         (text as NSString).draw(
             in: rect,
             withAttributes: [
@@ -265,7 +347,8 @@ final class UsageTouchBarView: NSView {
                 width: max(0, min(segmentWidth, fillWidth) - 2.8),
                 height: segmentHeight * 0.34
             )
-            greenTop.withAlphaComponent(isHealthy ? 0.88 : 0.44).setFill()
+            let highlight = provider == .codex ? greenTop : NSColor.white
+            highlight.withAlphaComponent(isHealthy ? 0.65 : 0.32).setFill()
             NSBezierPath(
                 roundedRect: highlightRect,
                 xRadius: highlightRect.height / 2,
@@ -278,20 +361,6 @@ final class UsageTouchBarView: NSView {
     private func fillColor(for remaining: Double) -> NSColor {
         if remaining <= 10 { return danger }
         if remaining <= 30 { return warning }
-        return green
-    }
-
-    private func drawActivityDots() {
-        let baseX: CGFloat = 701
-        for index in 0..<4 {
-            let alpha = 0.25 + CGFloat(index) * 0.16
-            white.withAlphaComponent(alpha).setFill()
-            NSBezierPath(ovalIn: NSRect(x: baseX + CGFloat(index) * 4.8, y: 11.5, width: 2.5, height: 2.5)).fill()
-        }
-    }
-
-    private func drawErrorDot() {
-        danger.setFill()
-        NSBezierPath(ovalIn: NSRect(x: 706, y: 11.5, width: 4.5, height: 4.5)).fill()
+        return provider == .codex ? green : blue
     }
 }

@@ -9,6 +9,20 @@
   </p>
 </div>
 
+## Codex and Gemini Antigravity build
+
+Tap the pet to switch providers. Use **Usage** to see quotas, reset times, and token counts. Tap **Activity**, or the current phase on that button, for a wider view of the task in progress. Each provider shows an animation while it works and keeps track of concurrent tasks.
+
+This build uses the Gemini for macOS app's local Antigravity service for Gemini quotas and task status. Gemini token totals count the local Antigravity transcripts. For this build, install from source with Xcode or Command Line Tools.
+
+```bash
+git clone https://github.com/kytian7925/codex-touchbar-usage.git
+cd codex-touchbar-usage
+./scripts/install_touchbar_helper.sh
+```
+
+The Homebrew cask and release links below belong to [Daytimeflow's original Codex Touch Bar Usage](https://github.com/Daytimeflow/codex-touchbar-usage).
+
 <p align="center">
   <strong>简体中文</strong> · <a href="README.en.md">English</a>
 </p>

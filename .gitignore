@@ -19,3 +19,6 @@ dist/
 auth.json
 usage-cache.json
 token-stats-cache.json
+
+# Local copy of the Codex companion sprite sheet.
+/helper/CodexTouchBarHelper/AppBundle/Resources/CodexPet.webp

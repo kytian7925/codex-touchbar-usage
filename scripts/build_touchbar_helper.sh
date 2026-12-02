@@ -57,6 +57,22 @@ rm -rf "${APP_DIR}"
 mkdir -p "${APP_DIR}/Contents/MacOS" "${APP_DIR}/Contents/Resources"
 cp "${BINARY}" "${APP_DIR}/Contents/MacOS/CodexTouchBarHelper"
 cp "${PACKAGE_DIR}/AppBundle/Info.plist" "${APP_DIR}/Contents/Info.plist"
+PET_DESTINATION="${APP_DIR}/Contents/Resources/CodexPet.webp"
+PET_SOURCE="${PACKAGE_DIR}/AppBundle/Resources/CodexPet.webp"
+PET_SHA256="5cd7af9cfeae88fe9c6e47a72460e0dc4c6fb04baf7fdc6cca14a212f0bf44d1"
+
+if [[ -f "${PET_SOURCE}" ]]; then
+  cp "${PET_SOURCE}" "${PET_DESTINATION}"
+else
+  curl --silent --show-error --fail --proto '=https' --max-time 15 \
+    'https://cdn.openai.com/c6d7b0d0-3abf-40b5-9d0c-ecd2b9364692/codex-spritesheet-v4.webp' \
+    -o "${PET_DESTINATION}" || true
+fi
+if ! printf '%s  %s\n' "${PET_SHA256}" "${PET_DESTINATION}" | shasum -a 256 -c --status; then
+  rm -f "${PET_DESTINATION}"
+  echo "Codex pet art is unavailable. The Touch Bar will use a terminal icon." >&2
+fi
+
 chmod +x "${APP_DIR}/Contents/MacOS/CodexTouchBarHelper"
 
 echo "Built ${APP_DIR}"
