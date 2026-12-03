@@ -368,11 +368,3 @@ swift test
 ## 免责声明
 
 本项目是非官方 Codex Touch Bar 插件，与 OpenAI / Codex 官方没有隶属、授权或背书关系。Codex 内部接口、session JSONL 结构、Touch Bar system-modal API 都可能随系统或应用版本变化而变化。请自行评估风险后使用。
-
-## 支持与赞助
-
-如果这个小工具减轻了你的负担，欢迎点一个 Star，也欢迎扫码请作者喝杯咖啡。
-
-| 支付宝 | 微信 |
-| --- | --- |
-| <img src="assets/sponsor/alipay.jpeg" alt="支付宝收款码" width="220"> | <img src="assets/sponsor/wechat.jpeg" alt="微信收款码" width="220"> |

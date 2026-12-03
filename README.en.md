@@ -368,11 +368,3 @@ If the machine only has Command Line Tools and SwiftPM is unavailable, the build
 ## Disclaimer
 
 This is an unofficial Codex Touch Bar plugin. It is not affiliated with, authorized by, or endorsed by OpenAI or Codex. Codex internal endpoints, session JSONL structures, and macOS system-modal Touch Bar APIs may change across app or system versions. Use it at your own discretion.
-
-## Support
-
-If this little tool saves you a few profile-page checks, a Star is appreciated. Sponsorship is also welcome.
-
-| Alipay | WeChat |
-| --- | --- |
-| <img src="assets/sponsor/alipay.jpeg" alt="Alipay QR code" width="220"> | <img src="assets/sponsor/wechat.jpeg" alt="WeChat Pay QR code" width="220"> |
