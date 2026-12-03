@@ -161,6 +161,7 @@ public actor CodexActivityStore {
 
     private struct TurnTracker {
         struct Turn {
+            let displayID: String
             let phase: AgentActivity
             let sequence: Int
             let detail: String?
@@ -173,10 +174,14 @@ public actor CodexActivityStore {
         private var sequence = 0
         private var sawLifecycleEvent = false
         private static let unknownTurn = ""
+        private static let scopedEvents: Set<String> = [
+            "item_started", "item_completed", "user_message", "agent_reasoning",
+            "task_complete", "task_failed", "turn_aborted"
+        ]
 
         func tasks(in session: String) -> [AgentTask] {
-            turns.sorted { $0.value.sequence > $1.value.sequence }.map { id, turn in
-                AgentTask(id: session + ":" + id, phase: turn.phase, detail: turn.detail)
+            turns.values.sorted { $0.sequence > $1.sequence }.map { turn in
+                AgentTask(id: session + ":" + turn.displayID, phase: turn.phase, detail: turn.detail)
             }
         }
 
@@ -188,6 +193,9 @@ public actor CodexActivityStore {
             let callID = payload["call_id"] as? String
             let turnID = explicitTurn ?? callID.flatMap { callTurns[$0] } ?? focusedTurn ?? Self.unknownTurn
             let kind = event["type"] as? String
+            if let explicitTurn, kind == "event_msg", Self.scopedEvents.contains(type) {
+                adoptProvisionalTurn(as: explicitTurn)
+            }
 
             switch (kind, type) {
             case ("event_msg", "task_started"):
@@ -198,10 +206,7 @@ public actor CodexActivityStore {
             case ("event_msg", "task_complete"), ("event_msg", "task_failed"),
                  ("event_msg", "turn_aborted"):
                 sawLifecycleEvent = true
-                // A bounded initial read may have seen unscoped actions before discovering their turn ID.
-                if turns.removeValue(forKey: turnID) == nil, explicitTurn != nil {
-                    turns.removeValue(forKey: Self.unknownTurn)
-                }
+                turns.removeValue(forKey: turnID)
                 finished.insert(turnID)
                 if focusedTurn == turnID || focusedTurn == Self.unknownTurn {
                     focusedTurn = turns.max { $0.value.sequence < $1.value.sequence }?.key
@@ -238,6 +243,16 @@ public actor CodexActivityStore {
             }
         }
 
+        // The initial tail may begin after task_started. Attach its provisional state to
+        // the first identified turn, keeping the visible task ID and pending tool ownership.
+        private mutating func adoptProvisionalTurn(as turn: String) {
+            guard !turn.isEmpty, !finished.contains(turn), turns[turn] == nil,
+                  let provisional = turns.removeValue(forKey: Self.unknownTurn) else { return }
+            turns[turn] = provisional
+            callTurns = callTurns.mapValues { $0 == Self.unknownTurn ? turn : $0 }
+            if focusedTurn == Self.unknownTurn { focusedTurn = turn }
+        }
+
         private mutating func setPublicProgress(_ item: [String: Any], for turn: String) {
             let detail = item["content"] as? String
                 ?? (item["content"] as? [[String: Any]])?.compactMap { $0["text"] as? String }.first
@@ -252,7 +267,8 @@ public actor CodexActivityStore {
 
         private mutating func set(_ phase: AgentActivity, for turn: String, detail: String? = nil) {
             sequence += 1
-            turns[turn] = Turn(phase: phase, sequence: sequence, detail: detail)
+            let displayID = turns[turn]?.displayID ?? (turn.isEmpty ? "provisional-\(sequence)" : turn)
+            turns[turn] = Turn(displayID: displayID, phase: phase, sequence: sequence, detail: detail)
             focusedTurn = turn
         }
     }

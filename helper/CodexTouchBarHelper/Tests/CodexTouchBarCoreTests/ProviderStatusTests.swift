@@ -81,6 +81,43 @@ final class ProviderStatusTests: XCTestCase {
         }
     }
 
+    func testResumedRolloutDoesNotLeaveAProvisionalTaskAfterCompletion() async throws {
+        // The reader starts mid-turn, after the original task_started event.
+        let events = [
+            #"{"type":"response_item","payload":{"type":"custom_tool_call","name":"exec","call_id":"call-1"}}"#,
+            #"{"type":"event_msg","payload":{"type":"item_completed","turn_id":"active","item":{"type":"AgentMessage","phase":"commentary","content":"Checking the fix"}}}"#,
+            #"{"type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"call-1"}}"#,
+            #"{"type":"event_msg","payload":{"type":"task_complete","turn_id":"active"}}"#
+        ].map { Data($0.utf8) }
+
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let sessions = root.appendingPathComponent("sessions")
+        try FileManager.default.createDirectory(at: sessions, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let file = sessions.appendingPathComponent("rollout-resumed.jsonl")
+        try Data().write(to: file)
+        let handle = try FileHandle(forWritingTo: file)
+        defer { try? handle.close() }
+        let store = CodexActivityStore(codexHome: root)
+        let expected: [AgentStatus] = [
+            AgentStatus(.running, taskCount: 1),
+            AgentStatus(.running, taskCount: 1, detail: "Checking the fix"),
+            AgentStatus(.thinking, taskCount: 1, detail: "Checking the fix"),
+            AgentStatus(.idle)
+        ]
+        var provisionalID: String?
+        for (event, status) in zip(events, expected) {
+            try handle.write(contentsOf: event + Data([10]))
+            let work = await store.work()
+            XCTAssertEqual(work.status, status)
+            if let task = work.tasks.first {
+                if provisionalID == nil { provisionalID = task.id }
+                XCTAssertEqual(task.id, provisionalID)
+            }
+        }
+    }
+
     func testFinishingAnOlderCodexTurnLeavesTheOtherTurnThinking() {
         let events = [
             #"{"type":"event_msg","payload":{"type":"task_started","turn_id":"first"}}"#,
