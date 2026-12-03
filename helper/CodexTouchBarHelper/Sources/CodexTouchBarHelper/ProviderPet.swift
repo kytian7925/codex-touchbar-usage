@@ -5,9 +5,23 @@ import ImageIO
 enum UsageProvider: String {
     case codex
     case antigravity
+    case claude
 
-    var other: Self { self == .codex ? .antigravity : .codex }
-    var name: String { self == .codex ? "Codex" : "Gemini Antigravity" }
+    var name: String {
+        switch self {
+        case .codex: return "Codex"
+        case .antigravity: return "Gemini Antigravity"
+        case .claude: return "Claude Code"
+        }
+    }
+
+    func next(claudeAvailable: Bool) -> Self {
+        switch self {
+        case .codex: return .antigravity
+        case .antigravity: return claudeAvailable ? .claude : .codex
+        case .claude: return .codex
+        }
+    }
 }
 
 enum ProviderPet {
@@ -38,6 +52,8 @@ enum ProviderPet {
                 }
             case .antigravity:
                 drawGemini(working: activity.isWorking, frame: frame)
+            case .claude:
+                drawClaude(working: activity.isWorking, frame: frame)
             }
             let arrow = "⇄" as NSString
             arrow.draw(at: NSPoint(x: 31, y: 9), withAttributes: [
@@ -86,4 +102,19 @@ enum ProviderPet {
         }
         NSBezierPath(roundedRect: NSRect(x: 14.7, y: 11.8, width: 3, height: 1.1), xRadius: 0.5, yRadius: 0.5).fill()
     }
+    private static func drawClaude(working: Bool, frame: Int) {
+        let lift = working ? sin(Double(frame) * .pi / 6) * 1.8 : 0
+        NSColor(srgbRed: 0.96, green: 0.54, blue: 0.35, alpha: 1).setFill()
+        NSBezierPath(roundedRect: NSRect(x: 4, y: 6 + lift, width: 24, height: 18), xRadius: 7, yRadius: 7).fill()
+        for x in [6.0, 23.0] {
+            NSBezierPath(ovalIn: NSRect(x: x, y: 4 + lift, width: 5, height: 6)).fill()
+        }
+        NSColor(srgbRed: 0.22, green: 0.10, blue: 0.09, alpha: 1).setFill()
+        for x in [10.0, 19.0] {
+            let height = working && frame % 12 != 9 ? 4.5 : 2.5
+            NSBezierPath(roundedRect: NSRect(x: x, y: 13 + lift, width: 2.8, height: height),
+                         xRadius: 1.2, yRadius: 1.2).fill()
+        }
+    }
+
 }

@@ -3,6 +3,70 @@ import XCTest
 @testable import CodexTouchBarCore
 
 final class ProviderStatusTests: XCTestCase {
+    func testTaskAndLongDescriptionStayPinnedAcrossPollsAndCompletion() {
+        let beginning = String(repeating: "Comparing the generated reference. ", count: 12)
+        let detail = beginning + "Inspect the last line."
+        let first = AgentTask(id: "a", phase: .reading, detail: detail)
+        let second = AgentTask(id: "b", phase: .coding, detail: "Updating the renderer.")
+        var selection = AgentTaskSelection()
+        selection.update(from: AgentWork(tasks: [first, second]))
+        let newer = AgentTask(id: "a", phase: .thinking, detail: "New operation.")
+        let changed = AgentWork(tasks: [second, newer])
+        selection.update(from: changed)
+        XCTAssertEqual(selection.display(in: changed).detail, detail)
+        XCTAssertEqual(selection.display(in: changed).phase, .reading)
+
+        let finished = AgentWork(tasks: [second])
+        selection.update(from: finished)
+        XCTAssertEqual(selection.display(in: finished).phase, .done)
+        XCTAssertEqual(selection.display(in: finished).detail, detail)
+        selection.advance(in: finished)
+        XCTAssertEqual(selection.display(in: finished).detail, second.detail)
+    }
+
+    func testAntigravityUsesCurrentOperationEvenWhenNoSummaryWasProvided() throws {
+        let data = Data(#"""
+            {"steps":[{"type":"CORTEX_STEP_TYPE_CODE_ACTION","status":"CORTEX_STEP_STATUS_RUNNING",
+            "metadata":{"toolCall":{"name":"edit_file","argumentsJson":"{\"Path\":\"/fake/work/Avatar.swift\"}"}}}]}
+            """#.utf8)
+        let steps = try XCTUnwrap(JSONDecoder().decode(AntigravityUsageStore.Steps.self, from: data).steps)
+        let task = AntigravityUsageStore.task(id: "gemini", waiting: false, steps: steps)
+        XCTAssertEqual(task.phase, .coding)
+        XCTAssertEqual(task.detail, "Editing Avatar.swift")
+    }
+
+    func testClaudeDetectsUsageAndRetainsConcurrentSessions() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let config = dir.appendingPathComponent("settings")
+        let store = ClaudeCodeStore(cacheDirectory: dir, configDirectory: config)
+        XCTAssertFalse(store.isAvailable)
+        try FileManager.default.createDirectory(at: config, withIntermediateDirectories: true)
+        let settings = config.appendingPathComponent("settings.json")
+        let existing = #"{"statusLine":{"type":"command","command":"echo existing"},"hooks":{"Stop":[{"hooks":[{"type":"command","command":"echo existing hook"}]}]}}"#
+        try Data(existing.utf8).write(to: settings)
+        XCTAssertFalse(try store.connect(executable: URL(fileURLWithPath: "/path to/CodexTouchBarHelper")))
+        XCTAssertFalse(try store.connect(executable: URL(fileURLWithPath: "/path to/CodexTouchBarHelper")))
+        XCTAssertTrue(store.isAvailable)
+        let connected = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: settings)) as? [String: Any])
+        XCTAssertEqual((connected["statusLine"] as? [String: String])?["command"], "echo existing")
+        let hooks = try XCTUnwrap(connected["hooks"] as? [String: [[String: Any]]])
+        XCTAssertEqual(hooks["Stop"]?.count, 2)
+        XCTAssertEqual(hooks["PreToolUse"]?.count, 1)
+
+        try store.receiveHook(Data(#"{"session_id":"one","hook_event_name":"UserPromptSubmit"}"#.utf8))
+        try store.receiveHook(Data(#"{"session_id":"two","hook_event_name":"PreToolUse","tool_name":"Edit","tool_input":{"file_path":"/private/example.swift"}}"#.utf8))
+        XCTAssertEqual(Set(store.work().tasks.map(\.id)), ["one", "two"])
+        XCTAssertEqual(store.work().tasks.first { $0.id == "two" }?.detail, "Editing example.swift")
+        try store.receiveHook(Data(#"{"session_id":"one","hook_event_name":"Stop"}"#.utf8))
+        XCTAssertEqual(store.work().tasks.map(\.id), ["two"])
+        let future = Int(Date().timeIntervalSince1970) + 3600
+        try store.receiveStatusLine(Data("""
+            {"rate_limits":{"five_hour":{"used_percentage":20,"resets_at":\(future)}}}
+            """.utf8))
+        XCTAssertEqual(store.usage().primary?.usedPercent, 20)
+    }
+
     func testCodexStatusFollowsTurnAndToolEvents() {
         let events = [
             #"{"type":"event_msg","payload":{"type":"task_started"}}"#,

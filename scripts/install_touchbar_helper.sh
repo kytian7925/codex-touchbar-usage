@@ -81,7 +81,7 @@ fi
 cat <<MSG
 Installed CodexTouchBarHelper.
 
-Tap the pet in the Touch Bar to switch between Codex and Gemini Antigravity.
+Open Touch Bar Usage from ~/Applications, or choose Show Touch Bar from the menu bar keyboard icon.
 
 Logs:
   ${CACHE_DIR}/helper.out.log

@@ -12,7 +12,9 @@ public actor AntigravityUsageStore {
             var path = [CChar](repeating: 0, count: 4096)
             guard pid > 1, (1...65535).contains(httpPort), !csrfToken.isEmpty,
                   proc_pidpath(pid, &path, UInt32(path.count)) > 0 else { return false }
-            return String(cString: path).hasSuffix("/Gemini.app/Contents/Helpers/agy")
+            let executable = URL(fileURLWithPath: String(cString: path))
+            return executable.lastPathComponent == "agy" &&
+                (executable.pathComponents.contains("Gemini.app") || executable.pathComponents.contains("Antigravity.app"))
         }
     }
 
@@ -45,10 +47,6 @@ public actor AntigravityUsageStore {
 
     struct Trajectories: Decodable {
         struct Summary: Decodable {
-            struct Annotations: Decodable {
-                let title: String?
-            }
-            let annotations: Annotations?
             let status: String?
             let lastModifiedTime: String?
             let latestExecutorTerminationReason: String?
@@ -85,9 +83,45 @@ public actor AntigravityUsageStore {
             let status: String?
             let metadata: Metadata?
 
-            var detail: String? {
-                guard let args = metadata?.toolCall?.argumentsJson else { return nil }
-                return AgentStatus.toolDetail(args)
+            private var tool: Metadata.ToolCall? { metadata?.toolCall }
+
+            var operation: String? {
+                let name = tool?.name?.lowercased() ?? type?.lowercased() ?? ""
+                let input = tool?.argumentsJson.flatMap {
+                    try? JSONSerialization.jsonObject(with: Data($0.utf8)) as? [String: Any]
+                } ?? [:]
+                func field(_ names: String...) -> String? {
+                    for name in names {
+                        if let value = input.first(where: { $0.key.lowercased() == name })?.value as? String,
+                           !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return value }
+                    }
+                    return nil
+                }
+                if let summary = field("toolsummary", "tool_summary", "taskstatus", "tasksummary", "description") {
+                    return summary
+                }
+                if let path = field("path", "file_path", "filepath", "targetfile") {
+                    let file = URL(fileURLWithPath: path).lastPathComponent
+                    switch AgentActivity.tool(named: name) {
+                    case .coding: return "Editing " + file
+                    case .reading: return "Reading " + file
+                    default: break
+                    }
+                }
+                if name.contains("search"), let query = field("query", "searchquery", "pattern") {
+                    return "Searching for " + query
+                }
+                if name.contains("run_command") || name.contains("terminal") {
+                    return AgentActivity.tool(named: name, arguments: field("commandline", "command") ?? "") == .testing
+                        ? "Running tests" : "Running a terminal command"
+                }
+                return nil
+            }
+
+            var progress: String? {
+                guard let name = tool?.name?.lowercased(),
+                      name == "task_boundary" || name == "manage_task" else { return nil }
+                return operation
             }
 
             var activity: AgentActivity? {
@@ -97,7 +131,7 @@ public actor AntigravityUsageStore {
                 guard status.hasSuffix("RUNNING") || status.hasSuffix("PENDING"),
                       let type else { return nil }
                 if type.contains("PLANNER_RESPONSE") || type.contains("THINKING") { return .thinking }
-                return .tool(named: metadata?.toolCall?.name ?? type)
+                return .tool(named: tool?.name ?? type, arguments: tool?.argumentsJson ?? "")
             }
         }
         let steps: [Step]?
@@ -156,37 +190,53 @@ public actor AntigravityUsageStore {
     }
 
     public func status() async -> AgentStatus {
+        await work().status
+    }
+
+    public func work() async -> AgentWork {
         guard let hub = currentHub(),
               let result = await request(Trajectories.self, "GetAllCascadeTrajectories", hub: hub) else {
-            return AgentStatus(.offline)
+            return AgentWork(.offline)
         }
-        let active = result.active
-        let running = active.filter { $0.value.isRunning && !$0.value.isWaiting }.sorted {
+        let active = result.active.sorted {
             (parseDate($0.value.lastModifiedTime) ?? .distantPast)
                 > (parseDate($1.value.lastModifiedTime) ?? .distantPast)
         }
-        var waitingDetail = active.values.first(where: { $0.isWaiting })?.annotations?.title
-        for entry in running {
-            let title = entry.value.annotations?.title
-            let count = max(0, entry.value.stepCount ?? 0)
-            let steps: [Steps.Step]
-            if count > 0, let result = await request(Steps.self, "GetCascadeTrajectorySteps", hub: hub, body: [
-                "cascadeId": entry.key, "stepOffset": max(0, count - 4), "maxSteps": 5
-            ]) {
-                steps = result.steps ?? []
-            } else {
-                steps = []
+        let tasks = await withTaskGroup(of: AgentTask.self) { group in
+            for (id, summary) in active {
+                group.addTask { await self.task(id: id, summary: summary, hub: hub) }
             }
-            let step = steps.last { $0.activity != nil }
-            let phase = step?.activity ?? .thinking
-            let detail = step?.detail ?? title
-            if phase == .waiting {
-                waitingDetail = detail ?? waitingDetail
-            } else {
-                return AgentStatus(phase, taskCount: active.count, detail: detail)
-            }
+            var collected: [String: AgentTask] = [:]
+            for await task in group { collected[task.id] = task }
+            return active.compactMap { collected[$0.key] }
         }
-        return AgentStatus(active.isEmpty ? .idle : .waiting, taskCount: active.count, detail: waitingDetail)
+        return AgentWork(tasks: tasks)
+    }
+
+    private func task(id: String, summary: Trajectories.Summary, hub: Hub) async -> AgentTask {
+        let count = max(0, summary.stepCount ?? 0)
+        let steps: [Steps.Step]
+        if count > 0, let result = await request(Steps.self, "GetCascadeTrajectorySteps", hub: hub, body: [
+            "cascadeId": id, "stepOffset": max(0, count - 8), "maxSteps": 9
+        ]) {
+            steps = result.steps ?? []
+        } else {
+            steps = []
+        }
+        return Self.task(id: id, waiting: summary.isWaiting, steps: steps)
+    }
+
+    static func task(id: String, waiting: Bool, steps: [Steps.Step]) -> AgentTask {
+        let latest = steps.last { $0.activity != nil }
+        let phase = waiting ? AgentActivity.waiting : latest?.activity ?? .thinking
+        let progress = steps.reversed().compactMap(\.progress).first
+        let detail = latest?.operation ?? progress
+        if let detail { return AgentTask(id: id, phase: phase, detail: detail) }
+
+        // If a finished tool is the best evidence available, label it as finished.
+        let previous = steps.reversed().compactMap(\.operation).first
+        let context = previous.map { "Preparing next action. Previous step: " + $0 }
+        return AgentTask(id: id, phase: phase, detail: phase == .thinking ? context : nil)
     }
 
     private func liveQuota(now: Date) async -> UsageSnapshot? {

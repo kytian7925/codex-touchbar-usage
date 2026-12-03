@@ -11,14 +11,14 @@ test, modify, or troubleshoot the `codex-touchbar-usage` local plugin.
 ## Architecture
 
 - The plugin installs a lightweight native macOS helper app at `~/Applications/CodexTouchBarHelper.app`.
-- The helper uses an AppKit `NSTouchBar` system modal view and only presents it while Codex is frontmost.
+- The helper uses an AppKit `NSTouchBar` system modal view. Open the app in Finder or use **Show Touch Bar** from the keyboard icon in the macOS menu bar.
 - Frontmost app changes are event-driven through `NSWorkspace.didActivateApplicationNotification`.
 - `CodexTouchBarCore` briefly invokes the installed Codex/ChatGPT app-server for official quota and account token usage, then exits it after each refresh.
 - Quota balance, reset time, and reset-card details come from `account/rateLimits/read`; the Touch Bar shows the available card count and earliest expiration. Yesterday/lifetime tokens come from `account/usage/read` so they match the profile page.
 - The authenticated `wham/rate-limit-reset-credits` endpoint is used only as a fallback when app-server access is unavailable; the normal refresh path adds no request.
 - Official app-server access uses the Codex CLI credentials in `~/.codex/auth.json`; local session `rate_limits` and incremental `last_token_usage` stats are fallback sources only.
-- While Codex or the ChatGPT Codex shell is frontmost, official account data refreshes every 30 seconds. Local fallback data is checked between official refreshes but cannot replace valid account totals.
-- When the available reset-card count drops, the helper temporarily checks official quota about every 8 seconds for up to 3 minutes, stopping as soon as the new quota cycle appears. Requests never overlap and the follow-up pauses while Codex is not frontmost.
+- While the Codex panel is visible, official account data refreshes every 30 seconds. Local fallback data is checked between official refreshes but cannot replace valid account totals.
+- When the available reset-card count drops, the helper temporarily checks official quota about every 8 seconds for up to 3 minutes, stopping as soon as the new quota cycle appears. Requests never overlap and the follow-up pauses while the Codex panel is hidden.
 - Within an active quota window, stale percentages cannot replace newer usage; a lower percentage is accepted after the previous reset time passes or a materially later reset timestamp identifies a new cycle.
 - Session fallback data cannot overwrite an existing official cache. Missing or expired CLI credentials are reported in the helper log instead of silently freezing without a diagnostic.
 - The helper never forces `account/read` token refreshes while polling, avoiding refresh-token races with Codex Desktop.
@@ -64,8 +64,7 @@ Uninstall the helper:
 
 ## Troubleshooting
 
-- If the Touch Bar is blank, make sure Codex is the frontmost app and the helper is running:
-  `pgrep -fl CodexTouchBarHelper`.
+- If the Touch Bar is blank, choose **Show Touch Bar** from the keyboard menu. Check the helper with `pgrep -fl CodexTouchBarHelper`.
 - If usage cannot be fetched, run `--once-json --no-remote`; it should use local session/cache data.
 - If official quota data is stale, run `codex login status`; if needed, use `codex login --device-auth` to recreate `~/.codex/auth.json`.
 - Logs are written to `~/.codex/touchbar-usage/helper.out.log` and `~/.codex/touchbar-usage/helper.err.log`.

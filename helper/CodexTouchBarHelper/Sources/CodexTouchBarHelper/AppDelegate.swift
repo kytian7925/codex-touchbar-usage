@@ -5,9 +5,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let usageStore: UsageStore
     private let codexActivity: CodexActivityStore
     private let antigravity: AntigravityUsageStore
+    private let claude: ClaudeCodeStore
+    private let placeholder = UsageSnapshot.placeholder
     private var provider: UsageProvider
-    private var status = AgentStatus(.loading)
+    private var claudeAvailable: Bool
+    private var work = AgentWork(.loading)
     private var antigravitySnapshot: UsageSnapshot?
+    private var claudeSnapshot: UsageSnapshot?
+    private var menuBarItem: NSStatusItem?
+    private var manuallyHidden = false
     private var activityTimer: Timer?
     private var activityTask: Task<Void, Never>?
     private let touchBarController = TouchBarController()
@@ -31,9 +37,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     init(configuration: UsageStoreConfiguration) {
         usageStore = UsageStore(configuration: configuration)
         codexActivity = CodexActivityStore(codexHome: configuration.codexHome)
-        antigravity = AntigravityUsageStore(cacheDirectory: configuration.cacheFile.deletingLastPathComponent())
-        provider = UserDefaults.standard.string(forKey: "selectedUsageProvider")
+        let cacheDirectory = configuration.cacheFile.deletingLastPathComponent()
+        antigravity = AntigravityUsageStore(cacheDirectory: cacheDirectory)
+        claude = ClaudeCodeStore(cacheDirectory: cacheDirectory)
+        claudeAvailable = claude.isAvailable
+        let saved = UserDefaults.standard.string(forKey: "selectedUsageProvider")
             .flatMap(UsageProvider.init(rawValue:)) ?? .codex
+        provider = saved == .claude && !claudeAvailable ? .codex : saved
         super.init()
     }
 
@@ -41,6 +51,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         UserDefaults.standard.set(false, forKey: "DFRSystemModalShowsCloseBox")
 
         touchBarController.onSwitchProvider = { [weak self] in self?.switchProvider() }
+        createMenuBarItem()
         render()
 
         let notifications = NSWorkspace.shared.notificationCenter
@@ -63,11 +74,62 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         touchBarController.hideImmediately()
     }
 
-    private func handleVisibilityChange(_ visible: Bool) {
-        if visible && isPanelVisible {
-            restorePanel()
-            return
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        showPanel()
+        return false
+    }
+
+    private func createMenuBarItem() {
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        item.button?.image = NSImage(systemSymbolName: "keyboard", accessibilityDescription: "Touch Bar Usage")
+        item.button?.toolTip = "Touch Bar Usage"
+        let menu = NSMenu()
+        for (title, selector) in [("Show Touch Bar", #selector(showPanel)),
+                                  ("Hide Touch Bar", #selector(hidePanel)),
+                                  ("Connect Claude Code…", #selector(connectClaude))] {
+            let entry = NSMenuItem(title: title, action: selector, keyEquivalent: "")
+            entry.target = self
+            menu.addItem(entry)
         }
+        item.menu = menu
+        menuBarItem = item
+    }
+
+    @objc private func showPanel() {
+        manuallyHidden = false
+        if isPanelVisible {
+            restorePanel()
+        } else {
+            handleVisibilityChange(true)
+        }
+    }
+
+    @objc private func hidePanel() {
+        manuallyHidden = true
+        handleVisibilityChange(false)
+    }
+
+    @objc private func connectClaude() {
+        guard let executable = Bundle.main.executableURL else { return }
+        let alert = NSAlert()
+        do {
+            let hasQuotaBridge = try claude.connect(executable: executable)
+            claudeAvailable = true
+            render()
+            alert.messageText = "Claude Code connected"
+            alert.informativeText = hasQuotaBridge
+                ? "Open a local Claude Code session to start reporting activity and available quotas."
+                : "Activity is enabled. Your existing Claude Code status line can forward its JSON to this app to enable quotas. See the project's README."
+        } catch {
+            alert.messageText = "Claude Code settings could not be updated"
+            alert.informativeText = error.localizedDescription
+        }
+        NSApp.activate(ignoringOtherApps: true)
+        alert.runModal()
+    }
+
+    private func handleVisibilityChange(_ matches: Bool) {
+        let visible = matches && !manuallyHidden
         guard visible != isPanelVisible else { return }
         isPanelVisible = visible
 
@@ -87,16 +149,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func switchProvider() {
-        provider = provider.other
+        claudeAvailable = claude.isAvailable
+        provider = provider.next(claudeAvailable: claudeAvailable)
         UserDefaults.standard.set(provider.rawValue, forKey: "selectedUsageProvider")
-        status = AgentStatus(.loading)
+        work = AgentWork(.loading)
         render()
         if isPanelVisible { startRefresh() }
     }
 
     private func render() {
-        let snapshot = provider == .codex ? currentSnapshot : antigravitySnapshot
-        touchBarController.display(provider: provider, snapshot: snapshot ?? .placeholder, status: status)
+        let snapshot: UsageSnapshot?
+        switch provider {
+        case .codex: snapshot = currentSnapshot
+        case .antigravity: snapshot = antigravitySnapshot
+        case .claude: snapshot = claudeSnapshot
+        }
+        touchBarController.display(provider: provider, snapshot: snapshot ?? placeholder,
+                                   work: work, claudeAvailable: claudeAvailable)
     }
 
     private func refreshActivity() {
@@ -104,18 +173,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let observedProvider = provider
         activityTask = Task { [weak self] in
             guard let self else { return }
-            let status: AgentStatus
+            let work: AgentWork
             switch observedProvider {
-            case .codex: status = await codexActivity.status()
-            case .antigravity: status = await antigravity.status()
+            case .codex: work = await codexActivity.work()
+            case .antigravity: work = await antigravity.work()
+            case .claude:
+                let claude = self.claude
+                work = await Task.detached(priority: .utility) { claude.work() }.value
             }
             await MainActor.run {
                 guard !Task.isCancelled else { return }
                 self.activityTask = nil
-                let wasOffline = self.status.phase == .offline
-                self.status = status
+                let wasOffline = self.work.status.phase == .offline
+                self.work = work
                 self.render()
-                if observedProvider == .antigravity, wasOffline != (status.phase == .offline) {
+                if observedProvider == .antigravity, wasOffline != (work.status.phase == .offline) {
                     self.refreshRemoteUsage()
                 }
             }
@@ -197,14 +269,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func refreshRemoteUsage() {
         guard remoteRefreshTask == nil else { return }
-        if provider == .antigravity {
+        let observedProvider = provider
+        if observedProvider != .codex {
             remoteRefreshTask = Task { [weak self] in
                 guard let self else { return }
-                let snapshot = await antigravity.usage()
+                let snapshot: UsageSnapshot
+                if observedProvider == .antigravity {
+                    snapshot = await antigravity.usage()
+                } else {
+                    let claude = self.claude
+                    snapshot = await Task.detached(priority: .utility) { claude.usage() }.value
+                }
                 await MainActor.run {
                     guard !Task.isCancelled else { return }
                     self.remoteRefreshTask = nil
-                    self.antigravitySnapshot = snapshot
+                    if observedProvider == .antigravity { self.antigravitySnapshot = snapshot }
+                    else { self.claudeSnapshot = snapshot }
                     self.render()
                 }
             }
@@ -291,7 +371,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func targetApplicationNames() -> Set<String> {
-        let raw = ProcessInfo.processInfo.environment["CODEX_TOUCHBAR_TARGET_APPS"] ?? "Codex,ChatGPT,com.openai.codex"
+        let raw = ProcessInfo.processInfo.environment["CODEX_TOUCHBAR_TARGET_APPS"] ?? "*"
         return Set(
             raw
                 .split(separator: ",")

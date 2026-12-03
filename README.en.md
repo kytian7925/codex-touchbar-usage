@@ -9,17 +9,38 @@
   </p>
 </div>
 
-## Codex and Gemini Antigravity build
+## Touch Bar Usage for Codex, Gemini Antigravity, and Claude Code
 
-Tap the pet to switch providers. Use **Usage** to see quotas, reset times, and token counts. Tap **Activity**, or the current phase on that button, for a wider view of the task in progress. Each provider shows an animation while it works and keeps track of concurrent tasks.
-
-This build uses the Gemini for macOS app's local Antigravity service for Gemini quotas and task status. Gemini token totals count the local Antigravity transcripts. For this build, install from source with Xcode or Command Line Tools.
+Install from source on a MacBook Pro with a Touch Bar and Xcode or Command Line Tools.
 
 ```bash
 git clone https://github.com/kytian7925/codex-touchbar-usage.git
 cd codex-touchbar-usage
 ./scripts/install_touchbar_helper.sh
 ```
+
+Open **Touch Bar Usage** from Spotlight or open `~/Applications/CodexTouchBarHelper.app` in Finder. The keyboard icon in the macOS menu bar offers **Show Touch Bar** and **Hide Touch Bar**. The helper starts at login.
+
+- **Pet** cycles through Codex, Gemini Antigravity, and any detected Claude Code integration.
+- **Usage** shows quota, reset time, and tokens. Codex also shows reset cards.
+- **Activity** holds the selected task and its description. Tap the task counter to read another task, or tap **Refresh** when a single task is active. Long descriptions scroll to the end at a steady pace.
+- Gemini uses the local Antigravity service for quota and tool actions. Its token totals cover local transcripts.
+
+### Connect Claude Code
+
+Choose **Connect Claude Code** from the keyboard menu. The integration adds local Claude Code hooks and configures the official status line when the user has no existing one. Claude appears in the Touch Bar when the helper detects local Claude Code transcripts or a configured integration. Local Claude Desktop Code sessions share the hooks configuration. The terminal status line supplies quota windows when Claude Code reports them.
+
+An existing custom status line can forward its input to the helper and continue rendering as usual.
+
+```bash
+input=$(cat)
+printf '%s' "$input" | "$HOME/Applications/CodexTouchBarHelper.app/Contents/MacOS/CodexTouchBarHelper" --claude-statusline
+# Render the existing status line using $input.
+```
+
+### Package for distribution
+
+`./scripts/package_release.sh` builds a ZIP and SHA-256 checksum. For Apple notarization, set `DEVELOPER_ID_APPLICATION` to the signing identity and `APPLE_NOTARY_PROFILE` to an existing `notarytool` Keychain profile, then run the script. It signs with the hardened runtime, submits to Apple, and staples the ticket before packaging.
 
 The Homebrew cask and release links below belong to [Daytimeflow's original Codex Touch Bar Usage](https://github.com/Daytimeflow/codex-touchbar-usage).
 

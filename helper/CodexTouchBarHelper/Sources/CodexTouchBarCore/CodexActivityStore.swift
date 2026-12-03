@@ -3,6 +3,7 @@ import Foundation
 public enum AgentActivity: String, Codable, Sendable {
     case loading = "Loading"
     case idle = "Idle"
+    case done = "Done"
     case offline = "Offline"
     case thinking = "Thinking"
     case coding = "Coding"
@@ -15,7 +16,7 @@ public enum AgentActivity: String, Codable, Sendable {
     case working = "Working"
 
     public var isWorking: Bool {
-        self != .idle && self != .offline && self != .waiting && self != .loading
+        self != .idle && self != .done && self != .offline && self != .waiting && self != .loading
     }
 
     static func tool(named name: String, arguments: String = "") -> Self {
@@ -27,10 +28,11 @@ public enum AgentActivity: String, Codable, Sendable {
             || input.contains("tools.web__run(") {
             return .browsing
         }
-        if kind.contains("read_file") || kind.contains("view_file") || kind.contains("list_directory") {
+        if ["read", "glob", "grep", "ls"].contains(kind) || kind.contains("read_file")
+            || kind.contains("view_file") || kind.contains("list_directory") {
             return .reading
         }
-        if ["apply_patch", "filechange", "file_change", "edit_file", "replace_file", "write_file", "write_text(",
+        if ["edit", "write", "multiedit", "notebookedit"].contains(kind) || ["apply_patch", "filechange", "file_change", "edit_file", "replace_file", "write_file", "write_text(",
             "writefile(", "code_edit", "replace_file_content", "multi_replace_file_content"
         ].contains(where: { kind.contains($0) || input.contains($0) }) {
             return .coding
@@ -39,7 +41,7 @@ public enum AgentActivity: String, Codable, Sendable {
             .contains(where: { input.contains($0) }) {
             return .testing
         }
-        if kind.contains("command") || kind == "exec" || kind.contains("terminal") {
+        if kind.contains("command") || kind == "exec" || kind == "bash" || kind.contains("terminal") {
             return .running
         }
         return .working
@@ -70,12 +72,84 @@ public struct AgentStatus: Equatable, Sendable {
 
     private static func compact(_ raw: String?) -> String? {
         guard let raw else { return nil }
-        let cleaned = raw.prefix(300)
-            .replacingOccurrences(of: #"(https?://[^\s]+|[`*])"#, with: "", options: .regularExpression)
-            .components(separatedBy: .controlCharacters).joined(separator: " ")
+        let cleaned = raw.components(separatedBy: .controlCharacters).joined(separator: " ")
             .split(whereSeparator: \.isWhitespace).joined(separator: " ")
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        return cleaned.isEmpty ? nil : String(cleaned.prefix(100))
+        return cleaned.isEmpty ? nil : cleaned
+    }
+}
+
+public struct AgentTask: Equatable, Sendable, Identifiable {
+    public let id: String
+    public let phase: AgentActivity
+    public let detail: String?
+
+    public init(id: String, phase: AgentActivity, detail: String?) {
+        self.id = id
+        self.phase = phase
+        self.detail = AgentStatus(phase, detail: detail).detail
+    }
+}
+
+public struct AgentWork: Equatable, Sendable {
+    public let idlePhase: AgentActivity
+    public let tasks: [AgentTask]
+
+    public init(_ idlePhase: AgentActivity = .idle, tasks: [AgentTask] = []) {
+        self.idlePhase = idlePhase
+        self.tasks = tasks
+    }
+
+    public var status: AgentStatus {
+        let primary = tasks.first { $0.phase.isWorking } ?? tasks.first
+        return AgentStatus(primary?.phase ?? idlePhase, taskCount: tasks.count, detail: primary?.detail)
+    }
+}
+
+public struct AgentTaskSelection {
+    public private(set) var selected: AgentTask?
+
+    public init() {}
+
+    /// A selected description stays put while the agent continues to emit progress.
+    public mutating func update(from work: AgentWork) {
+        guard let selected else {
+            self.selected = work.tasks.first
+            return
+        }
+        if selected.detail == nil, let updated = work.tasks.first(where: { $0.id == selected.id }),
+           updated.detail != nil {
+            self.selected = updated
+        }
+    }
+
+    public mutating func advance(in work: AgentWork) {
+        let tasks = work.tasks.sorted { $0.id < $1.id }
+        guard !tasks.isEmpty else {
+            selected = nil
+            return
+        }
+        if let index = tasks.firstIndex(where: { $0.id == selected?.id }) {
+            selected = tasks[(index + 1) % tasks.count]
+        } else {
+            selected = tasks.first
+        }
+    }
+
+    public func display(in work: AgentWork) -> AgentStatus {
+        guard let selected else { return work.status }
+        let present = work.tasks.contains { $0.id == selected.id }
+        let phase: AgentActivity
+        if present || work.idlePhase == .loading {
+            phase = selected.phase
+        } else {
+            phase = work.idlePhase == .offline ? .offline : .done
+        }
+        return AgentStatus(phase, taskCount: work.tasks.count, detail: selected.detail)
+    }
+
+    public func position(in work: AgentWork) -> Int? {
+        work.tasks.sorted { $0.id < $1.id }.firstIndex { $0.id == selected?.id }.map { $0 + 1 }
     }
 }
 
@@ -100,10 +174,10 @@ public actor CodexActivityStore {
         private var sawLifecycleEvent = false
         private static let unknownTurn = ""
 
-        var status: AgentStatus {
-            let current = turns.values.filter { $0.phase.isWorking }.max(by: { $0.sequence < $1.sequence })
-                ?? turns.values.max(by: { $0.sequence < $1.sequence })
-            return AgentStatus(current?.phase ?? .idle, taskCount: turns.count, detail: current?.detail)
+        func tasks(in session: String) -> [AgentTask] {
+            turns.sorted { $0.value.sequence > $1.value.sequence }.map { id, turn in
+                AgentTask(id: session + ":" + id, phase: turn.phase, detail: turn.detail)
+            }
         }
 
         mutating func consume(_ line: Data) {
@@ -192,11 +266,15 @@ public actor CodexActivityStore {
     }
 
     public func status(now: Date = Date()) -> AgentStatus {
+        work(now: now).status
+    }
+
+    public func work(now: Date = Date()) -> AgentWork {
         // The folder date is when a thread was created. Resumed threads keep writing to that folder.
         let keys: Set<URLResourceKey> = [.contentModificationDateKey, .fileSizeKey]
         guard let files = fileManager.enumerator(
             at: sessions, includingPropertiesForKeys: Array(keys), options: .skipsHiddenFiles
-        ) else { return AgentStatus(.idle) }
+        ) else { return AgentWork() }
         let recent = files.compactMap { entry -> (URL, Date, Int)? in
             guard let file = entry as? URL,
                   file.pathExtension == "jsonl", file.lastPathComponent.hasPrefix("rollout-"),
@@ -208,16 +286,13 @@ public actor CodexActivityStore {
 
         let paths = Set(recent.map { $0.0 })
         samples = samples.filter { paths.contains($0.key) }
-        let statuses = recent.map { file, _, size in
+        let tasks = recent.flatMap { file, _, size -> [AgentTask] in
             if samples[file]?.cursor != size {
                 samples[file] = Self.readChanges(in: file, size: size, previous: samples[file])
             }
-            return samples[file]?.tracker.status ?? AgentStatus(.idle)
+            return samples[file]?.tracker.tasks(in: file.lastPathComponent) ?? []
         }
-        let running = statuses.first(where: { $0.phase.isWorking })
-            ?? statuses.first(where: { $0.taskCount > 0 })
-        return AgentStatus(running?.phase ?? .idle,
-                           taskCount: statuses.reduce(0) { $0 + $1.taskCount }, detail: running?.detail)
+        return AgentWork(tasks: tasks)
     }
 
     private static func readChanges(in file: URL, size: Int, previous: Sample?) -> Sample? {
@@ -248,6 +323,6 @@ public actor CodexActivityStore {
     static func status(in lines: ArraySlice<Data>) -> AgentStatus {
         var tracker = TurnTracker()
         for line in lines { tracker.consume(line) }
-        return tracker.status
+        return AgentWork(tasks: tracker.tasks(in: "session")).status
     }
 }

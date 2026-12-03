@@ -62,7 +62,7 @@ cat > "${LAUNCH_AGENT}" <<PLIST
   <key>EnvironmentVariables</key>
   <dict>
     <key>CODEX_TOUCHBAR_TARGET_APPS</key>
-    <string>Codex,ChatGPT,com.openai.codex</string>
+    <string>*</string>
   </dict>
 </dict>
 </plist>
@@ -84,4 +84,4 @@ if [[ ! -s "${HOME}/.codex/auth.json" ]]; then
 fi
 
 echo "Installed CodexTouchBarHelper to ${APP_DIR}"
-echo "Focus Codex or ChatGPT to show the Touch Bar panel."
+echo "Choose Show Touch Bar from the menu bar keyboard icon."

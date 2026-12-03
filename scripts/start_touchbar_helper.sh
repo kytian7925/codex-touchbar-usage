@@ -23,17 +23,17 @@ fi
 
 if [[ -f "${LAUNCH_AGENT}" ]]; then
   /bin/launchctl enable "${SERVICE}" >/dev/null 2>&1 || true
-  if /bin/launchctl print "${SERVICE}" >/dev/null 2>&1; then
-    /bin/launchctl kickstart -k "${SERVICE}" >/dev/null 2>&1 || true
-  else
+  if ! /bin/launchctl print "${SERVICE}" >/dev/null 2>&1; then
     /bin/launchctl bootstrap "${DOMAIN}" "${LAUNCH_AGENT}" >/dev/null 2>&1 || true
-    /bin/launchctl kickstart -k "${SERVICE}" >/dev/null 2>&1 || true
   fi
+  /bin/launchctl kickstart "${SERVICE}" >/dev/null 2>&1 || true
 fi
 
-if ! /usr/bin/pgrep -fx "${EXECUTABLE}" >/dev/null 2>&1; then
-  /usr/bin/open -gja "${APP_DIR}" >/dev/null 2>&1 || "${EXECUTABLE}" >/dev/null 2>&1 &
-fi
-
-echo "CodexTouchBarHelper start requested."
-echo "Make Codex frontmost to show the Touch Bar view."
+for _ in {1..8}; do
+  if /usr/bin/open -a "${APP_DIR}" 2>/dev/null; then
+    echo "Touch Bar Usage opened. Use the keyboard icon in the macOS menu bar to show or hide the panel."
+    exit 0
+  fi
+  /bin/sleep 0.3
+done
+/usr/bin/open -a "${APP_DIR}"

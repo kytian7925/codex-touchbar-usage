@@ -93,17 +93,14 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         }
     }
 
-    func display(provider: UsageProvider, snapshot: UsageSnapshot, status: AgentStatus) {
-        usageView.display(provider: provider, snapshot: snapshot, status: status)
-        if isPresented {
-            usageView.alphaValue = 1
-        }
+    func display(provider: UsageProvider, snapshot: UsageSnapshot, work: AgentWork, claudeAvailable: Bool) {
+        usageView.display(provider: provider, snapshot: snapshot, work: work, claudeAvailable: claudeAvailable)
     }
 
     func touchBar(_ touchBar: NSTouchBar, makeItemForIdentifier identifier: NSTouchBarItem.Identifier) -> NSTouchBarItem? {
         guard identifier == itemIdentifier else { return nil }
         let item = NSCustomTouchBarItem(identifier: identifier)
-        item.customizationLabel = "Codex Usage"
+        item.customizationLabel = "Touch Bar Usage"
         item.view = usageView
         return item
     }
