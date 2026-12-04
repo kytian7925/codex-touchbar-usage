@@ -1,6 +1,6 @@
 {
   "name": "codex-touchbar-usage",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "description": "Show Codex, Gemini Antigravity, and Claude Code usage and activity on a MacBook Touch Bar.",
   "author": {
     "name": "Daytimeflow"

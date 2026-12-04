@@ -1,7 +1,9 @@
 import AppKit
 import CodexTouchBarCore
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
+    private static let claudeCyclePreference = "includeClaudeInProviderCycle"
+
     private let usageStore: UsageStore
     private let codexActivity: CodexActivityStore
     private let antigravity: AntigravityUsageStore
@@ -9,6 +11,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private let placeholder = UsageSnapshot.placeholder
     private var provider: UsageProvider
     private var claudeAvailable: Bool
+    private var wantsClaudeInCycle: Bool
+    private var includesClaude: Bool { claudeAvailable && wantsClaudeInCycle }
     private var work = AgentWork(.loading)
     private var antigravitySnapshot: UsageSnapshot?
     private var claudeSnapshot: UsageSnapshot?
@@ -41,9 +45,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         antigravity = AntigravityUsageStore(cacheDirectory: cacheDirectory)
         claude = ClaudeCodeStore(cacheDirectory: cacheDirectory)
         claudeAvailable = claude.isAvailable
+        wantsClaudeInCycle = UserDefaults.standard.object(forKey: Self.claudeCyclePreference) as? Bool ?? true
         let saved = UserDefaults.standard.string(forKey: "selectedUsageProvider")
             .flatMap(UsageProvider.init(rawValue:)) ?? .codex
-        provider = saved == .claude && !claudeAvailable ? .codex : saved
+        provider = saved == .claude && !(claudeAvailable && wantsClaudeInCycle) ? .codex : saved
         super.init()
     }
 
@@ -91,8 +96,45 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             entry.target = self
             menu.addItem(entry)
         }
+        let cycleItem = NSMenuItem(title: "Switch Between", action: nil, keyEquivalent: "")
+        let cycleMenu = NSMenu(title: "Switch Between")
+        for (title, shouldIncludeClaude) in [("Codex + Gemini", false),
+                                            ("Codex + Gemini + Claude Code", true)] {
+            let choice = NSMenuItem(title: title, action: #selector(selectProviderCycle(_:)), keyEquivalent: "")
+            choice.target = self
+            choice.representedObject = shouldIncludeClaude
+            cycleMenu.addItem(choice)
+        }
+        cycleItem.submenu = cycleMenu
+        menu.addItem(cycleItem)
         item.menu = menu
         menuBarItem = item
+    }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        guard menuItem.action == #selector(selectProviderCycle(_:)),
+              let shouldIncludeClaude = menuItem.representedObject as? Bool else { return true }
+        let available = claude.isAvailable
+        if available != claudeAvailable {
+            claudeAvailable = available
+            render()
+        }
+        menuItem.state = shouldIncludeClaude == includesClaude ? .on : .off
+        return !shouldIncludeClaude || claudeAvailable
+    }
+
+    @objc private func selectProviderCycle(_ sender: NSMenuItem) {
+        guard let shouldIncludeClaude = sender.representedObject as? Bool else { return }
+        claudeAvailable = claude.isAvailable
+        guard !shouldIncludeClaude || claudeAvailable else { return }
+        wantsClaudeInCycle = shouldIncludeClaude
+        UserDefaults.standard.set(shouldIncludeClaude, forKey: Self.claudeCyclePreference)
+
+        if provider == .claude && !includesClaude {
+            selectProvider(.codex)
+        } else {
+            render()
+        }
     }
 
     @objc private func showPanel() {
@@ -150,7 +192,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func switchProvider() {
         claudeAvailable = claude.isAvailable
-        provider = provider.next(claudeAvailable: claudeAvailable)
+        selectProvider(provider.next(includingClaude: includesClaude))
+    }
+
+    private func selectProvider(_ next: UsageProvider) {
+        provider = next
         UserDefaults.standard.set(provider.rawValue, forKey: "selectedUsageProvider")
         work = AgentWork(.loading)
         render()
@@ -165,7 +211,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .claude: snapshot = claudeSnapshot
         }
         touchBarController.display(provider: provider, snapshot: snapshot ?? placeholder,
-                                   work: work, claudeAvailable: claudeAvailable)
+                                   work: work, includingClaude: includesClaude)
     }
 
     private func refreshActivity() {

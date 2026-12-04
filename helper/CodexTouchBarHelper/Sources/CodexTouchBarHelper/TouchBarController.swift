@@ -93,8 +93,8 @@ final class TouchBarController: NSObject, NSTouchBarDelegate {
         }
     }
 
-    func display(provider: UsageProvider, snapshot: UsageSnapshot, work: AgentWork, claudeAvailable: Bool) {
-        usageView.display(provider: provider, snapshot: snapshot, work: work, claudeAvailable: claudeAvailable)
+    func display(provider: UsageProvider, snapshot: UsageSnapshot, work: AgentWork, includingClaude: Bool) {
+        usageView.display(provider: provider, snapshot: snapshot, work: work, includingClaude: includingClaude)
     }
 
     func touchBar(_ touchBar: NSTouchBar, makeItemForIdentifier identifier: NSTouchBarItem.Identifier) -> NSTouchBarItem? {

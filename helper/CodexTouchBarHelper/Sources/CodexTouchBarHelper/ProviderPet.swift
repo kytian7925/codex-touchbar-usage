@@ -15,10 +15,10 @@ enum UsageProvider: String {
         }
     }
 
-    func next(claudeAvailable: Bool) -> Self {
+    func next(includingClaude: Bool) -> Self {
         switch self {
         case .codex: return .antigravity
-        case .antigravity: return claudeAvailable ? .claude : .codex
+        case .antigravity: return includingClaude ? .claude : .codex
         case .claude: return .codex
         }
     }

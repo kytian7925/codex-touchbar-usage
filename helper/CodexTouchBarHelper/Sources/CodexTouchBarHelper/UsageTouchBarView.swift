@@ -5,21 +5,25 @@ final class UsageTouchBarView: NSView {
     private(set) var provider: UsageProvider = .codex
     private var work = AgentWork(.loading)
     private var selections: [UsageProvider: AgentTaskSelection] = [:]
-    private var claudeAvailable = false
+    private var includingClaude = false
     private var status: AgentStatus { work.status }
     private var showsActivity: Bool { panelSelector.selectedSegment == 1 }
     private var detailText: NSAttributedString?
     private var detailWidth: CGFloat = 0
     private var scrollStarted: TimeInterval = 0
     private var scrollTimer: Timer?
-    private let detailRect = NSRect(x: 263, y: 7, width: 297, height: 16)
     private var animationTimer: Timer?
     private var animationFrame = 0
     private var panelVisible = false
     private let panelSelector = NSSegmentedControl(labels: ["Usage", "Activity"], trackingMode: .selectOne, target: nil, action: nil)
     var onSwitchProvider: (() -> Void)?
     private let petButton = NSButton(frame: NSRect(x: 2, y: 0, width: 48, height: 30))
-    private let taskButton = NSButton(frame: NSRect(x: 568, y: 2, width: 66, height: 26))
+    private let taskButton = NSButton(frame: NSRect(x: 260, y: 2, width: 80, height: 26))
+    private var activityDividerX: CGFloat { taskButton.isHidden ? 253 : taskButton.frame.maxX + 6 }
+    private var detailRect: NSRect {
+        let left = activityDividerX + 10
+        return NSRect(x: left, y: 7, width: 612 - left, height: 16)
+    }
 
     private(set) var snapshot: UsageSnapshot = .placeholder {
         didSet { needsDisplay = true }
@@ -95,14 +99,15 @@ final class UsageTouchBarView: NSView {
         return nil
     }
 
-    func display(provider: UsageProvider, snapshot: UsageSnapshot, work: AgentWork, claudeAvailable: Bool) {
-        let changedProvider = self.provider != provider || self.claudeAvailable != claudeAvailable
+    func display(provider: UsageProvider, snapshot: UsageSnapshot, work: AgentWork, includingClaude: Bool) {
+        let changedProvider = self.provider != provider
+        let changedCycle = self.includingClaude != includingClaude
         let changedWork = self.work != work
         self.provider = provider
-        self.claudeAvailable = claudeAvailable
+        self.includingClaude = includingClaude
         self.work = work
         if self.snapshot != snapshot { self.snapshot = snapshot }
-        if changedProvider || changedWork {
+        if changedProvider || changedCycle || changedWork {
             updateAnimation()
             updatePetButton()
             if showsActivity {
@@ -229,7 +234,7 @@ final class UsageTouchBarView: NSView {
     }
 
     private func updatePetButton() {
-        let next = provider.next(claudeAvailable: claudeAvailable)
+        let next = provider.next(includingClaude: includingClaude)
         let label = "\(provider.name) · Switch to \(next.name)"
         petButton.setAccessibilityLabel(label)
         petButton.toolTip = label
@@ -282,7 +287,7 @@ final class UsageTouchBarView: NSView {
         drawText(activity.rawValue, in: NSRect(x: 189, y: 7, width: 64, height: 17),
                  font: activityFont, color: color, alignment: .left)
         muted.withAlphaComponent(0.35).setFill()
-        NSRect(x: 253, y: 8, width: 1, height: 14).fill()
+        NSRect(x: activityDividerX, y: 8, width: 1, height: 14).fill()
 
         guard let detailText else { return }
         NSGraphicsContext.saveGraphicsState()
